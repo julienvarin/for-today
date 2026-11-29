@@ -216,13 +216,13 @@ function setStatus(s) {
 function renderSyncUI() {
   const g = $('#sync-group');
   if (!session) {
-    g.innerHTML = `<button class="row action" id="btn-signin">Sign In</button>`;
+    g.innerHTML = `<button class="row has-tile action" id="btn-signin"><span class="row-main"><span class="tile" style="--t:#007AFF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg></span><span class="row-label">Sign In to Sync</span></span></button>`;
     $('#btn-signin').addEventListener('click', signIn);
     return;
   }
   g.innerHTML =
-    `<div class="row"><span class="sync-email">${esc(session.email || 'Signed in')}</span><span class="value" id="sync-status">${STATUS_TEXT[syncStatus]}</span></div>` +
-    `<button class="row action destructive" id="btn-signout">Sign Out</button>`;
+    `<div class="row has-tile"><span class="row-main"><span class="tile" style="--t:#007AFF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg></span><span class="row-label sync-email">${esc(session.email || 'Signed in')}</span></span><span class="value" id="sync-status">${STATUS_TEXT[syncStatus]}</span></div>` +
+    `<button class="row destructive" id="btn-signout">Sign Out</button>`;
   $('#btn-signout').addEventListener('click', () => {
     showAlert({
       title: 'Sign Out?',

@@ -189,7 +189,7 @@ function renderAll() {
 }
 
 function updateNav() {
-  btnToday.hidden = dayKey(current) === dayKey(today());
+  btnToday.classList.toggle('is-today', dayKey(current) === dayKey(today()));
   navTitle.textContent = titleFor(current)[0];
   onScroll();
 }
@@ -209,68 +209,128 @@ track.addEventListener('scroll', (e) => {
   if (e.target.closest('.pane') === activePane()) onScroll();
 }, true);
 
-/* ================= Paging ================= */
-function setX(dx, animate) {
-  track.style.transition = animate ? 'transform 0.42s cubic-bezier(0.25, 0.9, 0.3, 1)' : 'none';
-  track.style.transform = `translate3d(calc(-100% + ${dx}px), 0, 0)`;
+/* ================= Paging (interruptible spring, like UIScrollView paging) ================= */
+let pos = 0;            // px offset of the track from the centered pane (negative = toward next day)
+let target = 0;
+let vel = 0;            // px/s
+let raf = 0;
+let lastT = 0;
+let pending = null;     // { dir, date } when jumping to a specific day (Today button)
+const pageW = () => pager.clientWidth || innerWidth;
+const SPRING_K = 300;   // stiffness; critically damped so there is no overshoot past the next pane
+const SPRING_C = 2 * Math.sqrt(SPRING_K);
+
+function paint() {
+  track.style.transform = `translate3d(${-pageW() + pos}px, 0, 0)`;
 }
 
-// dir: +1 next, -1 previous, 0 snap back. target: optional explicit date.
-function settle(dir, target) {
-  const w = pager.clientWidth;
-  if (dir === 0) { setX(0, true); return; }
-  animating = true;
-  const dest = target || addDays(current, dir);
-  const side = dir > 0 ? panes[2] : panes[0];
-  if (side.dataset.key !== dayKey(dest)) renderPane(side, dest);
-  setX(-dir * w, true);
-  setTimeout(() => {
-    current = dest;
-    if (dir > 0) { track.append(panes[0]); panes = [panes[1], panes[2], panes[0]]; }
-    else { track.prepend(panes[2]); panes = [panes[2], panes[0], panes[1]]; }
-    setX(0, false);
-    renderPane(panes[0], addDays(current, -1));
-    renderPane(panes[2], addDays(current, 1));
-    setInert();
-    updateNav();
+// Re-center on the pane that is now mostly in view after moving one day in `dir`.
+function commit(dir) {
+  const date = pending && pending.dir === dir ? pending.date : addDays(current, dir);
+  pending = null;
+  current = date;
+  if (dir > 0) { track.append(panes[0]); panes = [panes[1], panes[2], panes[0]]; }
+  else { track.prepend(panes[2]); panes = [panes[2], panes[0], panes[1]]; }
+  const w = pageW();
+  pos += dir * w;
+  target += dir * w;
+  if (g && g.base != null) g.base += dir * w;
+  paint();
+  ensureNeighbors();
+  setInert();
+  updateNav();
+}
+
+function ensureNeighbors() {
+  const prev = addDays(current, -1);
+  const next = addDays(current, 1);
+  if (panes[0].dataset.key !== dayKey(prev)) renderPane(panes[0], prev);
+  if (panes[2].dataset.key !== dayKey(next)) renderPane(panes[2], next);
+}
+
+function step(t) {
+  const dt = Math.min(0.034, Math.max(0.001, (t - lastT) / 1000));
+  lastT = t;
+  vel += (-SPRING_K * (pos - target) - SPRING_C * vel) * dt;
+  pos += vel * dt;
+  const w = pageW();
+  if (pos <= -w / 2) commit(1);
+  else if (pos >= w / 2) commit(-1);
+  if (Math.abs(pos - target) < 0.5 && Math.abs(vel) < 10) {
+    pos = target;
+    vel = 0;
+    paint();
+    raf = 0;
     animating = false;
-  }, 430);
+    if (pending) { pending = null; ensureNeighbors(); }
+    return;
+  }
+  paint();
+  raf = requestAnimationFrame(step);
+}
+
+function animateTo(t, v = 0) {
+  target = t;
+  vel = v;
+  animating = true;
+  if (!raf) {
+    lastT = performance.now();
+    raf = requestAnimationFrame(step);
+  }
+}
+
+function stopAnimation() {
+  cancelAnimationFrame(raf);
+  raf = 0;
+  vel = 0;
+  animating = false;
 }
 
 function go(dir) {
-  if (animating) return;
-  document.activeElement?.blur();
-  settle(dir);
+  const ae = document.activeElement;
+  if (ae && pager.contains(ae)) ae.blur();
+  const w = pageW();
+  // Already heading that way (fast repeated taps): jump ahead one more day.
+  if (raf && Math.sign(target) === -dir) commit(dir);
+  animateTo(-dir * w, vel);
 }
 
 function goToday() {
-  if (animating) return;
   const t = today();
   const n = diffDays(t, current);
   if (n === 0) return;
-  document.activeElement?.blur();
-  settle(n > 0 ? 1 : -1, t);
+  const dir = n > 0 ? 1 : -1;
+  if (Math.abs(n) > 1) {
+    const side = dir > 0 ? panes[2] : panes[0];
+    renderPane(side, t);
+    pending = { dir, date: t };
+  }
+  go(dir);
 }
 
 btnToday.addEventListener('click', goToday);
+$('#btn-prev').addEventListener('click', () => go(-1));
+$('#btn-next').addEventListener('click', () => go(1));
 
 /* ================= Gestures on the pager ================= */
 let g = null;
 
 pager.addEventListener('pointerdown', (e) => {
-  if (animating || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  const taskEl = e.target.closest('.task');
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const caught = !!raf;
+  if (caught) stopAnimation();
+  const taskEl = caught ? null : e.target.closest('.task');
   const now = performance.now();
-  g = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: null, taskEl, lastX: e.clientX, lastT: now, vx: 0 };
+  g = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: null, taskEl, caught, base: null, samples: [[now, e.clientX]] };
   if (taskEl && !taskEl.classList.contains('editing')) {
-    g.pressT = setTimeout(() => g && !g.mode && taskEl.classList.add('pressed'), 60);
+    g.pressT = setTimeout(() => g && !g.mode && taskEl.classList.add('pressed'), 50);
     g.longT = setTimeout(() => {
       if (g && !g.mode && g.taskEl === taskEl) {
         g.mode = 'menu';
         taskEl.classList.remove('pressed');
         openMenu(taskEl);
       }
-    }, 480);
+    }, 460);
   }
 });
 
@@ -286,26 +346,39 @@ pager.addEventListener('pointermove', (e) => {
   const dx = e.clientX - g.x;
   const dy = e.clientY - g.y;
   if (!g.mode) {
-    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    const lock = g.caught ? 3 : 8;
+    if (Math.abs(dx) > lock && Math.abs(dx) > Math.abs(dy)) {
       g.mode = 'drag';
+      g.x = e.clientX;
+      g.base = pos;
       cancelPress();
+      pager.classList.add('h-drag');
       try { pager.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       const ae = document.activeElement;
       if (ae && pager.contains(ae)) ae.blur();
-    } else if (Math.abs(dy) > 10 || Math.abs(dx) > 10) {
+    } else if (Math.abs(dy) > 8 || Math.abs(dx) > 8) {
       g.mode = 'scroll';
       cancelPress();
     }
   }
   if (g.mode === 'drag') {
     const now = performance.now();
-    const dt = Math.max(1, now - g.lastT);
-    g.vx = 0.7 * ((e.clientX - g.lastX) / dt) + 0.3 * g.vx;
-    g.lastX = e.clientX;
-    g.lastT = now;
-    setX(dx, false);
+    g.samples.push([now, e.clientX]);
+    while (g.samples.length > 2 && now - g.samples[0][0] > 90) g.samples.shift();
+    const w = pageW();
+    pos = Math.max(-w, Math.min(w, g.base + (e.clientX - g.x)));
+    if (pos <= -w / 2) commit(1);
+    else if (pos >= w / 2) commit(-1);
+    paint();
   }
 });
+
+function releaseVelocity(s) {
+  const a = s.samples[0];
+  const b = s.samples[s.samples.length - 1];
+  const dt = b[0] - a[0];
+  return dt > 0 ? (b[1] - a[1]) / dt : 0; // px/ms
+}
 
 function endGesture(e) {
   if (!g || e.pointerId !== g.id) return;
@@ -314,13 +387,17 @@ function endGesture(e) {
   clearTimeout(s.pressT);
   clearTimeout(s.longT);
   s.taskEl?.classList.remove('pressed');
+  pager.classList.remove('h-drag');
+  const w = pageW();
   if (s.mode === 'drag') {
-    const dx = e.clientX - s.x;
-    const w = pager.clientWidth;
-    let dir = 0;
-    if (dx < -w * 0.22 || (s.vx < -0.4 && dx < 0)) dir = 1;
-    else if (dx > w * 0.22 || (s.vx > 0.4 && dx > 0)) dir = -1;
-    settle(dir);
+    const v = releaseVelocity(s);
+    const projected = pos + v * 160;
+    let t = 0;
+    if (projected < -w * 0.35 || v < -0.35) t = -w;
+    else if (projected > w * 0.35 || v > 0.35) t = w;
+    animateTo(t, Math.max(-6000, Math.min(6000, v * 1000)));
+  } else if (s.caught) {
+    animateTo(0);
   } else if (!s.mode && e.type === 'pointerup' && s.taskEl && !s.taskEl.classList.contains('editing')) {
     toggle(s.taskEl);
   }
@@ -335,6 +412,14 @@ pager.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (e.pointerType !== 'touch' && !$('.menu-layer')) { cancelPress(); g = null; openMenu(t); }
 });
+
+/* ================= Native feel: no pinch zoom, no page gestures ================= */
+['gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+});
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+document.addEventListener('dblclick', (e) => { if (!e.target.closest('input, [contenteditable]')) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input, [contenteditable]')) e.preventDefault(); });
 
 // Trackpad horizontal swipe
 let wheelAcc = 0, wheelLock = 0;
@@ -576,11 +661,12 @@ function openSheet(el) {
   document.activeElement?.blur();
   openSheetEl = el;
   document.body.classList.add('sheet-open');
+  document.documentElement.classList.add('sheet-open');
   el.classList.add('open');
   $('#app').setAttribute('inert', '');
   if (el === sheets.stats) renderStats();
   if (el === sheets.settings) syncSettingsUI();
-  setTimeout(() => $('.sheet-done', el).focus({ preventScroll: true }), 60);
+  setTimeout(() => $('.sheet-close', el).focus({ preventScroll: true }), 60);
 }
 
 function closeSheet() {
@@ -590,6 +676,7 @@ function closeSheet() {
   el.style.transform = '';
   el.classList.remove('open', 'dragging');
   document.body.classList.remove('sheet-open');
+  setTimeout(() => { if (!openSheetEl) document.documentElement.classList.remove('sheet-open'); }, 500);
   $('#app').removeAttribute('inert');
   lastFocus?.focus?.({ preventScroll: true });
 }
@@ -597,7 +684,7 @@ function closeSheet() {
 $('#btn-stats').addEventListener('click', () => openSheet(sheets.stats));
 $('#btn-settings').addEventListener('click', () => openSheet(sheets.settings));
 $('#dim').addEventListener('click', closeSheet);
-$$('.sheet-done').forEach((b) => b.addEventListener('click', closeSheet));
+$$('.sheet-close').forEach((b) => b.addEventListener('click', closeSheet));
 
 // Drag the sheet header down to dismiss.
 $$('.sheet-head').forEach((head) => {
@@ -901,7 +988,7 @@ function drawChart(animate) {
     const delay = animate ? `style="animation-delay:${Math.min(i * 12, 240)}ms"` : 'style="animation:none"';
     const cls = `bar${b.value === 0 ? ' zero' : ''}${i === selIdx ? ' sel' : ''}`;
     if (b.value === 0) s += `<rect class="${cls}" x="${x}" y="${y(0) - 3}" width="${bw}" height="3" rx="1.5" ${delay}/>`;
-    else s += `<path class="${cls}" d="${barPath(x, y(b.value), bw, b.value * ph, Math.min(5, bw / 2))}" ${delay}/>`;
+    else s += `<path class="${cls}" d="${barPath(x, y(b.value), bw, b.value * ph, Math.min(8, bw / 2))}" ${delay}/>`;
   });
   s += `</svg>`;
   chartEl.innerHTML = s;
@@ -966,6 +1053,7 @@ let resizeT;
 addEventListener('resize', () => {
   clearTimeout(resizeT);
   resizeT = setTimeout(() => { if (openSheetEl === sheets.stats) drawChart(false); onScroll(); }, 120);
+  if (!raf) { pos = 0; paint(); }
 });
 
 addEventListener('storage', (e) => {
