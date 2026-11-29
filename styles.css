@@ -798,6 +798,21 @@ input[type="range"]:focus { outline: none; }
 
 .alert h3 { margin: 0; padding: 20px 16px 0; font-size: 1em; font-weight: 600; }
 .alert p { margin: 4px 16px 0; font-size: 0.8em; line-height: 1.3; }
+.alert-input {
+  display: block;
+  width: calc(100% - 32px);
+  margin: 14px 16px 0;
+  padding: 0.45em 0.6em;
+  border: 0.5px solid var(--sep);
+  border-radius: 8px;
+  background: var(--sheet-cell);
+  color: var(--label);
+  font: inherit;
+  font-size: 0.85em;
+  outline: none;
+}
+.alert-input:focus { border-color: var(--accent); }
+.row .sync-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert .btns { display: flex; margin-top: 20px; border-top: 0.5px solid var(--sep); }
 .alert .btns button { flex: 1; padding: 0.7em 8px; color: var(--accent); }
 .alert .btns button + button { border-left: 0.5px solid var(--sep); }

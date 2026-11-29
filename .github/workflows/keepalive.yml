@@ -1,0 +1,29 @@
+name: Keep Supabase awake
+
+# Free Supabase projects pause after 7 days without activity.
+# This writes a heartbeat every 2 days. It only needs the public key.
+on:
+  schedule:
+    - cron: "37 5 */2 * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write heartbeat
+        run: |
+          curl -fsS -X POST "https://nzhvfbghskywymztotpf.supabase.co/rest/v1/rpc/heartbeat" \
+            -H "apikey: sb_publishable_iCxhitxrNupP3TJZoWx8Zg_eoi_2GIx" \
+            -H "Content-Profile: fortoday" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+      # GitHub turns off scheduled workflows after 60 days without commits.
+      # Re-enabling this workflow through the API keeps it running.
+      - name: Keep this schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable"

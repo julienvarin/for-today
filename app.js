@@ -28,13 +28,14 @@ const ICON = {
 
 /* ================= State ================= */
 function defaults() {
-  return { days: {}, settings: { size: 2, theme: 'system', accent: 'blue' } };
+  // dirty: ids changed since the last sync; tomb: deleted ids not yet synced.
+  return { days: {}, dirty: {}, tomb: {}, cursor: null, settings: { size: 2, theme: 'system', accent: 'blue' } };
 }
 
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (s && typeof s.days === 'object') return { days: s.days, settings: { ...defaults().settings, ...s.settings } };
+    if (s && typeof s.days === 'object') return { ...defaults(), ...s, settings: { ...defaults().settings, ...s.settings } };
   } catch (e) { /* ignore */ }
   return defaults();
 }
@@ -43,6 +44,18 @@ let state = load();
 
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  window.afterSave?.();
+}
+
+// Record a change so the sync layer pushes it.
+function touch(t) {
+  t.u = Date.now();
+  state.dirty[t.id] = 1;
+}
+
+function tombstone(id, day) {
+  state.tomb[id] = { day, u: Date.now() };
+  state.dirty[id] = 1;
 }
 
 const tasksOf = (k) => state.days[k] || [];
@@ -366,6 +379,7 @@ function toggle(el) {
   const { pane, k, list, t } = findTask(el);
   if (!t) return;
   t.done = !t.done;
+  touch(t);
   setTasks(k, list);
   el.classList.toggle('done', t.done);
   el.setAttribute('aria-checked', String(t.done));
@@ -378,6 +392,7 @@ function toggle(el) {
 function addTask(pane, text) {
   const k = pane.dataset.key;
   const t = { id: uid(), text, done: false };
+  touch(t);
   setTasks(k, [...tasksOf(k), t]);
   const ul = $('.tasks', pane);
   ul.insertAdjacentHTML('beforeend', taskHTML(t));
@@ -399,6 +414,7 @@ function removeEl(el, after) {
 
 function deleteTask(el) {
   const { pane, k, list } = findTask(el);
+  tombstone(el.dataset.id, k);
   setTasks(k, list.filter((x) => x.id !== el.dataset.id));
   updateRing(pane);
   removeEl(el);
@@ -408,6 +424,7 @@ function moveTask(el, destDate) {
   const { pane, k, list, t } = findTask(el);
   if (!t) return;
   const dk = dayKey(destDate);
+  touch(t);
   setTasks(k, list.filter((x) => x.id !== t.id));
   setTasks(dk, [...tasksOf(dk), t]);
   updateRing(pane);
@@ -444,8 +461,10 @@ function editTask(el) {
     const { k, list, t } = findTask(el);
     if (!t) return;
     if (!v) { deleteTask(el); return; }
-    t.text = v;
     text.textContent = v;
+    if (t.text === v) return;
+    t.text = v;
+    touch(t);
     setTasks(k, list);
   };
   text.addEventListener('keydown', onKey);
@@ -634,6 +653,7 @@ function syncSettingsUI() {
   sizeInput.style.setProperty('--pct', (s.size / 4) * 100 + '%');
   $('#theme')._set(s.theme);
   $$('.swatch', accentRow).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === s.accent)));
+  window.renderSyncUI?.();
 }
 
 sizeInput.addEventListener('input', () => {
@@ -707,6 +727,9 @@ $('#import-file').addEventListener('change', async (e) => {
               .map((t) => ({ id: String(t.id || uid()), text: t.text.trim(), done: !!t.done }));
             if (items.length) clean[k] = items;
           }
+          const keep = new Set(Object.values(clean).flat().map((t) => t.id));
+          for (const [k, list] of Object.entries(state.days)) list.forEach((t) => { if (!keep.has(t.id)) tombstone(t.id, k); });
+          Object.values(clean).flat().forEach(touch);
           state.days = clean;
           save();
           renderAll();
@@ -719,21 +742,31 @@ $('#import-file').addEventListener('change', async (e) => {
 $('#btn-erase').addEventListener('click', () => {
   showAlert({
     title: 'Erase All Data?',
-    message: 'All tasks and history will be permanently deleted.',
+    message: 'All tasks and history will be permanently deleted, on every synced device.',
     actions: [
       { label: 'Cancel', bold: true },
-      { label: 'Erase', destructive: true, run: () => { state.days = {}; save(); renderAll(); closeSheet(); } },
+      { label: 'Erase', destructive: true, run: () => {
+        for (const [k, list] of Object.entries(state.days)) list.forEach((t) => tombstone(t.id, k));
+        state.days = {};
+        save();
+        renderAll();
+        closeSheet();
+      } },
     ],
   });
 });
 
 /* ================= Alert ================= */
-function showAlert({ title, message, actions }) {
+function showAlert({ title, message, actions, input }) {
   const layer = document.createElement('div');
   layer.className = 'alert-layer';
+  const field = input
+    ? `<input class="alert-input" type="${input.type || 'text'}" placeholder="${esc(input.placeholder || '')}"` +
+      ` autocomplete="${input.autocomplete || 'off'}" inputmode="${input.inputmode || 'text'}" autocapitalize="off" spellcheck="false">`
+    : '';
   layer.innerHTML =
     `<div class="alert" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">` +
-      `<h3>${esc(title)}</h3>${message ? `<p>${esc(message)}</p>` : ''}` +
+      `<h3>${esc(title)}</h3>${message ? `<p>${esc(message)}</p>` : ''}${field}` +
       `<div class="btns">${actions.map((a, i) => `<button data-i="${i}" class="${a.bold ? 'bold' : ''} ${a.destructive ? 'destructive' : ''}">${esc(a.label)}</button>`).join('')}</div>` +
     `</div>`;
   document.body.append(layer);
@@ -742,10 +775,13 @@ function showAlert({ title, message, actions }) {
     const b = e.target.closest('button');
     if (!b) return;
     close();
-    actions[b.dataset.i].run?.();
+    actions[b.dataset.i].run?.(field ? $('.alert-input', layer).value.trim() : undefined);
   });
-  layer.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
-  (($$('.bold', layer)[0]) || $('button', layer)).focus();
+  layer.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'Enter' && field && !e.isComposing) { e.preventDefault(); ($('.bold', layer) || $('button', layer)).click(); }
+  });
+  (field ? $('.alert-input', layer) : (($$('.bold', layer)[0]) || $('button', layer))).focus();
 }
 
 /* ================= Analytics ================= */
