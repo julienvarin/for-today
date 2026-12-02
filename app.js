@@ -464,6 +464,7 @@ function toggle(el) {
   const { pane, k, list, t } = findTask(el);
   if (!t) return;
   t.done = !t.done;
+  if (t.done) t.da = Date.now(); else delete t.da;
   touch(t);
   setTasks(k, list);
   el.classList.toggle('done', t.done);
@@ -876,11 +877,17 @@ let range = 'W';
 let selIdx = null;
 const chartEl = $('#chart');
 
+// A task counts as "later" when it was ticked after the day it belongs to.
+// Tasks ticked before completion times were recorded count as on the day.
 function dayStats(d) {
-  const list = tasksOf(dayKey(d));
+  const k = dayKey(d);
+  const list = tasksOf(k);
   if (!list.length) return null;
-  const done = list.filter((t) => t.done).length;
-  return { done, total: list.length, pct: done / list.length };
+  const doneList = list.filter((t) => t.done);
+  const late = doneList.filter((t) => t.da && dayKey(new Date(t.da)) > k).length;
+  const done = doneList.length;
+  const n = list.length;
+  return { done, late, total: n, pct: done / n, onPct: (done - late) / n, latePct: late / n };
 }
 
 function buildBuckets() {
@@ -890,9 +897,12 @@ function buildBuckets() {
     const days = [];
     for (let d = new Date(start); d <= end && d <= t; d = addDays(d, 1)) days.push(new Date(d));
     const st = days.map(dayStats).filter(Boolean);
+    const avg = (f) => st.reduce((a, s) => a + s[f], 0) / st.length;
     return {
       start, end, days: st,
-      value: st.length ? st.reduce((a, s) => a + s.pct, 0) / st.length : null,
+      value: st.length ? avg('pct') : null,
+      on: st.length ? avg('onPct') : 0,
+      late: st.length ? avg('latePct') : 0,
     };
   };
   if (range === 'W' || range === 'M') {
@@ -945,8 +955,6 @@ function updateSummary() {
   const sel = selIdx != null ? buckets[selIdx] : null;
   const src = sel ? sel.days : all;
   const avg = src.length ? src.reduce((a, s) => a + s.pct, 0) / src.length : null;
-  const single = sel && (range === 'W' || range === 'M');
-  $('#sum-label').textContent = single ? 'Completed' : 'Average';
   $('#sum-num').textContent = avg == null ? '–' : String(Math.round(avg * 100));
   $('#sum-range').textContent = sel
     ? bucketLabel(sel)
@@ -955,6 +963,10 @@ function updateSummary() {
       : rangeText(buckets[0].start, today(), { month: 'short', day: 'numeric', year: 'numeric' }));
   const done = src.reduce((a, s) => a + s.done, 0);
   const total = src.reduce((a, s) => a + s.total, 0);
+  const late = src.reduce((a, s) => a + s.late, 0);
+  const share = (x) => (done ? `${Math.round((x / done) * 100)}%` : '–');
+  $('#st-ontime').textContent = share(done - late);
+  $('#st-late').textContent = share(late);
   $('#st-done').textContent = total ? `${done} of ${total}` : '0';
   $('#st-perfect').textContent = String(src.filter((s) => s.done === s.total).length);
 }
@@ -987,8 +999,22 @@ function drawChart(animate) {
     if (b.value == null) return;
     const delay = animate ? `style="animation-delay:${Math.min(i * 12, 240)}ms"` : 'style="animation:none"';
     const cls = `bar${b.value === 0 ? ' zero' : ''}${i === selIdx ? ' sel' : ''}`;
-    if (b.value === 0) s += `<rect class="${cls}" x="${x}" y="${y(0) - 3}" width="${bw}" height="3" rx="1.5" ${delay}/>`;
-    else s += `<path class="${cls}" d="${barPath(x, y(b.value), bw, b.value * ph, Math.min(8, bw / 2))}" ${delay}/>`;
+    const r = Math.min(8, bw / 2);
+    if (b.value === 0) {
+      s += `<rect class="${cls}" x="${x}" y="${y(0) - 3}" width="${bw}" height="3" rx="1.5" ${delay}/>`;
+      return;
+    }
+    // On the day at the bottom, done later stacked on top; only the top piece is rounded.
+    const onH = b.on * ph;
+    const lateH = b.late * ph;
+    s += `<g class="${cls}" ${delay}>`;
+    if (lateH > 0.5) {
+      s += `<path class="seg-late" d="${barPath(x, y(b.value), bw, lateH, r)}"/>`;
+      if (onH > 0.5) s += `<rect class="seg-on" x="${x}" y="${y(b.on)}" width="${bw}" height="${onH}"/>`;
+    } else {
+      s += `<path class="seg-on" d="${barPath(x, y(b.value), bw, onH, r)}"/>`;
+    }
+    s += `</g>`;
   });
   s += `</svg>`;
   chartEl.innerHTML = s;

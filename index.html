@@ -76,15 +76,18 @@
       </div>
       <div class="chart-card">
         <div class="summary">
-          <div class="sum-label" id="sum-label">Average</div>
           <div class="sum-value"><span id="sum-num">–</span><span class="pct">%</span></div>
           <div class="sum-range" id="sum-range"></div>
         </div>
         <div class="chart" id="chart"></div>
       </div>
       <div class="group">
-        <div class="row"><span>Tasks Done</span><span class="value" id="st-done"></span></div>
-        <div class="row"><span>Perfect Days</span><span class="value" id="st-perfect"></span></div>
+        <div class="row"><span class="row-main"><span class="dot dot-on"></span>Done on the day</span><span class="value" id="st-ontime"></span></div>
+        <div class="row"><span class="row-main"><span class="dot dot-late"></span>Done later</span><span class="value" id="st-late"></span></div>
+      </div>
+      <div class="group">
+        <div class="row"><span>Tasks done</span><span class="value" id="st-done"></span></div>
+        <div class="row"><span>Perfect days</span><span class="value" id="st-perfect"></span></div>
       </div>
     </div>
   </section>

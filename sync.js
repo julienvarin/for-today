@@ -8,7 +8,7 @@
 const SUPA_URL = 'https://nzhvfbghskywymztotpf.supabase.co';
 const SUPA_KEY = 'sb_publishable_iCxhitxrNupP3TJZoWx8Zg_eoi_2GIx'; // publishable: safe to ship
 const AUTH_KEY = 'fortoday.auth';
-const COLS = 'id,day,text,done,position,deleted,updated_at,synced_at';
+const COLS = 'id,day,text,done,done_at,position,deleted,updated_at,synced_at';
 
 let session = (() => { try { return JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) { return null; } })();
 let syncStatus = 'idle'; // idle | syncing | error | offline
@@ -94,11 +94,11 @@ async function push() {
     if (loc) {
       const u = loc.t.u || Date.now();
       sent[id] = u;
-      rows.push({ id, day: loc.k, text: loc.t.text, done: !!loc.t.done, position: loc.i, deleted: false, updated_at: new Date(u).toISOString() });
+      rows.push({ id, day: loc.k, text: loc.t.text, done: !!loc.t.done, done_at: loc.t.done && loc.t.da ? new Date(loc.t.da).toISOString() : null, position: loc.i, deleted: false, updated_at: new Date(u).toISOString() });
     } else if (state.tomb[id]) {
       const tb = state.tomb[id];
       sent[id] = tb.u;
-      rows.push({ id, day: tb.day, text: '', done: false, position: 0, deleted: true, updated_at: new Date(tb.u).toISOString() });
+      rows.push({ id, day: tb.day, text: '', done: false, done_at: null, position: 0, deleted: true, updated_at: new Date(tb.u).toISOString() });
     } else {
       delete state.dirty[id];
     }
@@ -134,7 +134,7 @@ function applyRemote(r) {
   delete state.dirty[r.id];
   if (!r.deleted) {
     const list = state.days[r.day] || (state.days[r.day] = []);
-    list.splice(Math.min(r.position, list.length), 0, { id: r.id, text: r.text, done: r.done, u: ru });
+    list.splice(Math.min(r.position, list.length), 0, { id: r.id, text: r.text, done: r.done, ...(r.done_at ? { da: Date.parse(r.done_at) } : {}), u: ru });
     touched.push(r.day);
   }
   return touched;

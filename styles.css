@@ -901,6 +901,16 @@ input[type="range"]:focus { outline: none; }
 .chart .grid { stroke: var(--sep); stroke-width: 1; stroke-dasharray: 2 4; }
 .chart .grid.base { stroke-dasharray: none; }
 
+:root { --late: color-mix(in srgb, var(--accent) 38%, var(--sheet-cell)); }
+
+.chart .seg-on { fill: var(--accent); }
+.chart .seg-late { fill: var(--late); }
+
+.dot { flex: none; width: 0.62em; height: 0.62em; border-radius: 50%; }
+.dot-on { background: var(--accent); }
+.dot-late { background: var(--late); }
+.row-main .dot { margin: 0 2px; }
+
 .chart .bar {
   fill: var(--accent);
   transform-box: fill-box;
